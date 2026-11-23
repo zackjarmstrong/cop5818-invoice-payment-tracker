@@ -53,6 +53,8 @@ process.env.DB_FILE = filename;
       due_date: input.due_date,
       amount_cents: 60000
     };
+    const storedExpected = { ...expected };
+    Object.assign(expected, { total_paid_cents: 0, balance_cents: 60000, status: 'unpaid' });
 
     async function rejectsInvoice(body, status = 400) {
       const before = db.prepare('SELECT * FROM invoices ORDER BY id').all();
@@ -74,7 +76,7 @@ process.env.DB_FILE = filename;
       assert.equal(result.status, 201);
       assert.equal(result.headers.get('location'), '/api/invoices/1');
       assert.deepEqual(result.data, expected);
-      assert.deepEqual(db.prepare('SELECT * FROM invoices WHERE id = 1').get(), expected);
+      assert.deepEqual(db.prepare('SELECT * FROM invoices WHERE id = 1').get(), storedExpected);
       assert.equal(db.prepare('SELECT typeof(amount_cents) AS type FROM invoices WHERE id = 1').get().type, 'integer');
     });
 
@@ -87,7 +89,7 @@ process.env.DB_FILE = filename;
     await check('D: get by ID returns the correct invoice', async () => {
       const result = await call('/api/invoices/1');
       assert.equal(result.status, 200);
-      assert.deepEqual(result.data, expected);
+      assert.deepEqual(result.data, { ...expected, payments: [] });
     });
 
     await check('E: nonexistent invoice returns HTTP 404 and JSON error', async () => {
@@ -215,6 +217,209 @@ process.env.DB_FILE = filename;
       const stylesheet = await fetch(base + '/style.css');
       assert.equal(stylesheet.status, 200);
       assert.ok((await stylesheet.text()).includes('font-family: Arial, sans-serif'));
+    });
+
+    async function rejectsPayment(body, id = '1', status = 400) {
+      const beforeInvoices = db.prepare('SELECT * FROM invoices ORDER BY id').all();
+      const beforePayments = db.prepare('SELECT * FROM payments ORDER BY id').all();
+      const beforeDetails = (await call('/api/invoices/1')).data;
+      const result = await call(`/api/invoices/${id}/payments`, 'POST', body);
+      assert.equal(result.status, status, JSON.stringify({ id, body }));
+      assert.equal(typeof result.data.error, 'string');
+      assert.ok(result.data.error.length > 0);
+      assert.deepEqual(db.prepare('SELECT * FROM invoices ORDER BY id').all(), beforeInvoices);
+      assert.deepEqual(db.prepare('SELECT * FROM payments ORDER BY id').all(), beforePayments);
+      assert.deepEqual((await call('/api/invoices/1')).data, beforeDetails);
+    }
+
+    async function assertBalance(total_paid_cents, balance_cents, status) {
+      const detail = await call('/api/invoices/1');
+      assert.equal(detail.status, 200);
+      const wanted = { total_paid_cents, balance_cents, status };
+      for (const [key, value] of Object.entries(wanted)) assert.equal(detail.data[key], value, key);
+      const list = await call('/api/invoices');
+      for (const [key, value] of Object.entries(wanted)) assert.equal(list.data.find((row) => row.id === 1)[key], value, key);
+      assert.deepEqual(db.prepare('SELECT * FROM invoices WHERE id = 1').get(), storedExpected);
+      assert.equal(db.prepare('SELECT COALESCE(SUM(amount_cents), 0) AS total FROM payments WHERE invoice_id = 1').get().total,
+        total_paid_cents);
+      return detail.data;
+    }
+
+    await check('Payment A: an unpaid invoice has zero paid, full balance, and empty history', async () => {
+      const detail = await assertBalance(0, 60000, 'unpaid');
+      assert.deepEqual(detail.payments, []);
+    });
+
+    const firstPayment = { id: 1, invoice_id: 1, payment_date: '2026-11-03', amount_cents: 20000 };
+    await check('Payment B: a 20000-cent partial payment leaves 40000 cents and partially paid status', async () => {
+      const result = await call('/api/invoices/1/payments', 'POST', {
+        payment_date: firstPayment.payment_date, amount_cents: 20000, id: 999, invoice_id: 999
+      });
+      assert.equal(result.status, 201);
+      assert.equal(result.headers.get('location'), '/api/invoices/1');
+      assert.deepEqual(result.data, firstPayment);
+      assert.deepEqual(db.prepare('SELECT * FROM payments WHERE id = 1').get(), firstPayment);
+      await assertBalance(20000, 40000, 'partially paid');
+    });
+
+    await check('Payment E: overpayments including one cent over leave invoices, payments, and balances unchanged', async () => {
+      for (const amount_cents of [40001, 60000, 99999999999]) {
+        await rejectsPayment({ payment_date: '2026-11-04', amount_cents });
+      }
+    });
+
+    await check('Payment F: invalid, missing, fractional, malformed, and unsafe amounts leave stored data unchanged', async () => {
+      for (const amount_cents of [0, -1, 0.1, 1.5, 20000.01, '20000', '$200.00', '1e2', '', true, [], {}, null,
+        Number.MAX_SAFE_INTEGER + 1, 1e100]) {
+        await rejectsPayment({ payment_date: '2026-11-04', amount_cents });
+      }
+      await rejectsPayment({ payment_date: '2026-11-04' });
+      for (const body of [null, [], 'payment', 123, true, {}]) await rejectsPayment(body);
+    });
+
+    await check('Payment G: invalid or missing dates and dates before the invoice are rejected', async () => {
+      for (const payment_date of ['2026-02-30', '2026-02-29', '2026-04-31', '2026-13-01', '2026-00-01',
+        '2026-01-00', '2026-1-01', '11/04/2026', '2026-11-04T00:00:00Z', '0000-01-01', '', null, 123, true, [], {}, '2026-10-31']) {
+        await rejectsPayment({ payment_date, amount_cents: 100 });
+      }
+      await rejectsPayment({ amount_cents: 100 });
+    });
+
+    await check('Payment G: missing invoices return 404 and invalid or unsafe IDs return 400', async () => {
+      const body = { payment_date: '2026-11-04', amount_cents: 100 };
+      await rejectsPayment(body, '999', 404);
+      for (const id of ['0', '-1', '1.5', 'abc', '1x', '9007199254740992']) await rejectsPayment(body, id);
+    });
+
+    await check('Payment malformed JSON, wrong media type, and oversized JSON are rejected without writes', async () => {
+      const beforeInvoices = db.prepare('SELECT * FROM invoices ORDER BY id').all();
+      const beforePayments = db.prepare('SELECT * FROM payments ORDER BY id').all();
+      for (const [body, contentType, status] of [
+        ['{broken', 'application/json', 400],
+        ['{"payment_date":"2026-11-04","amount_cents":100}', 'text/plain', 415],
+        [JSON.stringify({ payment_date: '2026-11-04', amount_cents: 100, extra: 'x'.repeat(11000) }), 'application/json', 413]
+      ]) {
+        const response = await fetch(base + '/api/invoices/1/payments', {
+          method: 'POST', headers: { 'Content-Type': contentType }, body
+        });
+        assert.equal(response.status, status);
+        assert.equal(typeof (await response.json()).error, 'string');
+      }
+      assert.deepEqual(db.prepare('SELECT * FROM invoices ORDER BY id').all(), beforeInvoices);
+      assert.deepEqual(db.prepare('SELECT * FROM payments ORDER BY id').all(), beforePayments);
+    });
+
+    const secondPayment = { id: 2, invoice_id: 1, payment_date: '2026-11-02', amount_cents: 15000 };
+    await check('Payment C: another 15000 cents accumulates to 35000 paid and 25000 outstanding', async () => {
+      const result = await call('/api/invoices/1/payments', 'POST', {
+        payment_date: secondPayment.payment_date, amount_cents: secondPayment.amount_cents
+      });
+      assert.equal(result.status, 201);
+      assert.deepEqual(result.data, secondPayment);
+      await assertBalance(35000, 25000, 'partially paid');
+    });
+
+    const finalPayment = { id: 3, invoice_id: 1, payment_date: '2026-12-01', amount_cents: 25000 };
+    await check('Payment D: an exact 25000-cent final payment after the due date leaves a paid invoice and zero balance', async () => {
+      const result = await call('/api/invoices/1/payments', 'POST', {
+        payment_date: finalPayment.payment_date, amount_cents: finalPayment.amount_cents
+      });
+      assert.equal(result.status, 201);
+      assert.deepEqual(result.data, finalPayment);
+      await assertBalance(60000, 0, 'paid');
+      await rejectsPayment({ payment_date: '2026-12-02', amount_cents: 1 });
+    });
+
+    await check('Payment H: history contains exact dates and cents sorted by payment date then ID', async () => {
+      const detail = await call('/api/invoices/1');
+      assert.deepEqual(detail.data.payments, [secondPayment, firstPayment, finalPayment]);
+      assert.deepEqual(db.prepare('SELECT * FROM payments WHERE invoice_id = 1 ORDER BY payment_date, id').all(),
+        detail.data.payments);
+      assert.equal(Object.hasOwn((await call('/api/invoices')).data[0], 'payments'), false);
+    });
+
+    await check('Payment dates equal to the invoice date and one-cent payments are allowed', async () => {
+      const result = await call('/api/invoices/2/payments', 'POST', { payment_date: '2024-02-29', amount_cents: 1 });
+      assert.equal(result.status, 201);
+      const detail = await call('/api/invoices/2');
+      assert.equal(detail.data.balance_cents, 0);
+      assert.equal(detail.data.total_paid_cents, 1);
+      assert.equal(detail.data.status, 'paid');
+    });
+
+    await check('Payments on the maximum invoice accumulate exactly to 99999999999 cents', async () => {
+      for (const amount_cents of [1, 99999999998]) {
+        const result = await call('/api/invoices/3/payments', 'POST', { payment_date: '2024-02-29', amount_cents });
+        assert.equal(result.status, 201);
+      }
+      const detail = (await call('/api/invoices/3')).data;
+      assert.equal(detail.total_paid_cents, 99999999999);
+      assert.equal(detail.balance_cents, 0);
+      assert.equal(detail.status, 'paid');
+      await rejectsPayment({ payment_date: '2024-02-29', amount_cents: 1 }, '3');
+    });
+
+    await check('Two competing exact-balance requests create only one payment', async () => {
+      const created = await call('/api/invoices', 'POST', { ...input, invoice_number: 'COMPETING', amount_cents: 100 });
+      assert.equal(created.status, 201);
+      const id = created.data.id;
+      const body = { payment_date: '2026-11-01', amount_cents: 100 };
+      const results = await Promise.all([
+        call(`/api/invoices/${id}/payments`, 'POST', body),
+        call(`/api/invoices/${id}/payments`, 'POST', body)
+      ]);
+      assert.deepEqual(results.map((result) => result.status).sort(), [201, 400]);
+      assert.equal(db.prepare('SELECT count(*) AS count FROM payments WHERE invoice_id = ?').get(id).count, 1);
+      assert.equal((await call(`/api/invoices/${id}`)).data.balance_cents, 0);
+    });
+
+    await check('Payment I: reopening the file in another process preserves payment rows, history, and calculated balances', async () => {
+      const beforeInvoices = (await call('/api/invoices')).data;
+      const beforeDetail = (await call('/api/invoices/1')).data;
+      const beforePayments = db.prepare('SELECT * FROM payments ORDER BY id').all();
+      const output = execFileSync(process.execPath, ['-e', `
+        const app = require('./server');
+        const db = require('./db');
+        const server = app.listen(0, '127.0.0.1', async () => {
+          try {
+            const base = 'http://127.0.0.1:' + server.address().port;
+            const invoices = await (await fetch(base + '/api/invoices')).json();
+            const detail = await (await fetch(base + '/api/invoices/1')).json();
+            const payments = db.prepare('SELECT * FROM payments ORDER BY id').all();
+            console.log(JSON.stringify({ invoices, detail, payments }));
+          } catch (error) { console.error(error); process.exitCode = 1; }
+          finally { server.close(() => db.close()); }
+        });
+      `], { cwd: __dirname, env: process.env, encoding: 'utf8' });
+      assert.deepEqual(JSON.parse(output), { invoices: beforeInvoices, detail: beforeDetail, payments: beforePayments });
+    });
+
+    await check('Unsafe stored integers and SQLite aggregate overflow return JSON 500 instead of rounded balances', async () => {
+      const info = db.prepare(`INSERT INTO invoices (customer_name, invoice_number, invoice_date, due_date, amount_cents)
+        VALUES ('Precision Test', 'PRECISION', '2026-11-01', '2026-11-30', ?)`).run(9007199254740993n);
+      const id = Number(info.lastInsertRowid);
+      const logError = console.error;
+      const errors = [];
+      console.error = (error) => errors.push(error);
+      try {
+        let result = await call(`/api/invoices/${id}`);
+        assert.equal(result.status, 500);
+        assert.deepEqual(result.data, { error: 'Server error.' });
+        const insert = db.prepare('INSERT INTO payments (invoice_id, payment_date, amount_cents) VALUES (?, ?, ?)');
+        insert.run(id, '2026-11-01', 9223372036854775807n);
+        insert.run(id, '2026-11-01', 1);
+        const before = db.prepare('SELECT count(*) AS count FROM payments WHERE invoice_id = ?').get(id).count;
+        result = await call('/api/invoices');
+        assert.equal(result.status, 500);
+        result = await call(`/api/invoices/${id}/payments`, 'POST', { payment_date: '2026-11-01', amount_cents: 1 });
+        assert.equal(result.status, 500);
+        assert.equal(db.prepare('SELECT count(*) AS count FROM payments WHERE invoice_id = ?').get(id).count, before);
+        assert.equal(errors.length, 3);
+      } finally {
+        console.error = logError;
+        db.prepare('DELETE FROM payments WHERE invoice_id = ?').run(id);
+        db.prepare('DELETE FROM invoices WHERE id = ?').run(id);
+      }
     });
 
     console.log(`All ${checks} API checks passed on ${process.version}.`);
