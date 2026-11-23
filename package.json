@@ -1,0 +1,25 @@
+{
+  "name": "cop5818-invoice-payment-tracker",
+  "version": "1.0.0",
+  "description": "Invoice Payment Tracker for UCF COP5818.",
+  "private": true,
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/zackjarmstrong/cop5818-invoice-payment-tracker.git"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC",
+  "type": "commonjs",
+  "bugs": {
+    "url": "https://github.com/zackjarmstrong/cop5818-invoice-payment-tracker/issues"
+  },
+  "homepage": "https://github.com/zackjarmstrong/cop5818-invoice-payment-tracker#readme",
+  "dependencies": {
+    "express": "^5.3.0"
+  }
+}

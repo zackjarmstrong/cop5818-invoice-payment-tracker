@@ -41,11 +41,24 @@ Testing will check financial calculations, invalid inputs, the complete browser-
 
 ## Scope and Current Status
 
-This repository is currently in the proposal stage. Application implementation has not started.
+The initial project foundation serves a static homepage using Node.js and Express. Invoice, payment, database, and API features are not implemented yet.
 
 The project will run locally and will not process real payments. Bank connections, user authentication, multiple currencies, and public deployment are outside the planned scope.
 
-Setup, run, and testing instructions, fictional sample data, source acknowledgments, and known limitations will be added as implementation progresses.
+Fictional sample data, source acknowledgments, and further testing instructions will be added as implementation progresses.
+
+## Local Setup and Run
+
+With Node.js and npm installed, run these commands from the repository folder:
+
+```sh
+npm install
+npm start
+```
+
+Open http://localhost:3000 to view the Invoice Payment Tracker heading. Stop the server with Ctrl+C in the terminal where it is running.
+
+If PowerShell blocks `npm.ps1`, use `npm.cmd install` and `npm.cmd start` instead.
 
 ## Planning Sources and Assistance
 
