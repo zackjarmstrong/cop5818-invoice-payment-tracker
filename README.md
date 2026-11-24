@@ -41,7 +41,7 @@ Testing will check financial calculations, invalid inputs, the complete browser-
 
 ## Scope and Current Status
 
-The project provides a browser invoice creation form and invoice list, backed by SQLite and the existing invoice, simulated payment, balance, and summary APIs. Payment entry/history screens, a summary dashboard, and real payment processing are not implemented yet.
+The project provides browser invoice creation/listing, simulated payment entry, selected invoice balances/status, and dated payment history, backed by SQLite and the existing APIs. A financial summary dashboard and real payment processing are not implemented yet.
 
 The project will run locally and will not process real payments. Bank connections, user authentication, multiple currencies, and public deployment are outside the planned scope.
 
@@ -70,7 +70,7 @@ Dollar input must contain digits and optionally one or two decimal places, such 
 
 The interface includes loading and empty-list messages, save confirmation, server errors, and Reload invoices. HTML required fields and client money checks provide immediate validation; the server remains authoritative for dates/order and all other rules. Inputs and buttons are disabled during loading/saving. Rejected saves retain inputs. A confirmed save clears the form; if the following list refresh fails, the message explicitly says the invoice was saved. Failed reloads preserve previous rows and label them potentially out of date. After an uncertain network failure, reload before retrying a save.
 
-Invoice text uses `textContent`. Feedback uses live status regions, fields have labels, and the table has column headers and a keyboard-focusable scrolling region. On narrow screens the form becomes one column and the table scrolls inside its panel. There is no payment form, history screen, or summary dashboard in this increment.
+Invoice text uses `textContent`. Feedback uses live status regions, fields have labels, and the table has column headers and a keyboard-focusable scrolling region. On narrow screens the form becomes one column and the table scrolls inside its panel. The payment form/history described below use the same patterns; a summary dashboard is not included.
 
 Frontend references inspected under `C:\Users\zackj\Documents\SCHOOL\COP5818\COP5818 LECTURE MATERIAL`:
 
@@ -81,9 +81,29 @@ Frontend references inspected under `C:\Users\zackj\Documents\SCHOOL\COP5818\COP
 
 The implementation follows their semantic fields, responsive panels, event listeners, safe rendering, fetch/errors, busy state, and save feedback. Exact text-to-cent conversion replaces floating-point dollar parsing.
 
-Run `npm run test:frontend` for four money-test groups, or `npm test` for all suites. To check manually, start the server, save a fictional $600.00 invoice, and verify $600.00 original, $0.00 paid, $600.00 remaining, and unpaid status. Try duplicate numbers, reversed dates, malformed amounts, and amounts above the limit; errors should appear and inputs remain. Reload invoices to read saved records again.
+Run `npm run test:frontend` for seven money/conversion/comparison test groups, or `npm test` for all suites. To check manually, start the server, save a fictional $600.00 invoice, and verify $600.00 original, $0.00 paid, $600.00 remaining, and unpaid status. Try duplicate numbers, reversed dates, malformed amounts, and amounts above the limit; errors should appear and inputs remain. Reload invoices to read saved records again.
 
 Actual headless Chrome was tested using bundled Playwright and a separate temporary SQLite file; no browser-testing dependency was added. Checks covered initial GET/loading/empty states, form-to-API-to-SQLite creation, all table columns, required fields, invalid money without POST, duplicate/date server errors, exact $0.29 and maximum values, text-only markup rendering, refresh/network failures and recovery, persisted rows on reload, and desktop/375px layouts. Desktop/mobile screenshots were visually inspected. Other browser engines, physical mobile devices, and assistive technologies were not tested.
+
+## Browser Simulated Payment Entry and History
+
+In the Simulated payments and history panel, select a saved invoice. GET `/api/invoices/:id` loads its original amount, total paid, remaining balance, status, and dated payment history. History is displayed in exactly the order returned by the server, with no client sorting. An invoice without payments shows an explicit empty-history message. If there are no invoices, selection and payment entry are disabled until an invoice is created.
+
+Enter a payment date and dollar amount, then choose Record simulated payment. The date is required; the server validates real calendar dates and requires a date on or after the invoice date. Payments after the due date remain allowed. The existing exact `dollarsToCents` helper converts the text; `paymentDollarsToCents` validates the displayed balance and compares BigInt cents, rejecting one-cent overpayments before any POST. Zero, negative, malformed, fractional-cent, over-limit dollar text, invalid balances, and fully paid invoices are rejected. The browser uses the existing invoice-sized amount limit, which covers payments against all API-created invoices.
+
+POST `/api/invoices/:id/payments` sends only `payment_date` and integer `amount_cents`. The server's existing transaction is the authoritative overpayment check: a balance loaded earlier may be stale. No backend, schema, or financial rules were changed for this interface.
+
+After a confirmed payment, the payment fields clear, the selected details/history are fetched again, and the main invoice list is refreshed. Confirmation states the exact payment amount. If either refresh fails, the message still says the payment was recorded and asks for reload; payment entry remains disabled if current details could not be obtained. A fully paid invoice displays zero balance and disables payment entry.
+
+One shared busy flag disables invoice creation, payment controls, selection, and reload buttons during requests, preventing overlapping actions and duplicate clicks in this page. A failed details load disables payment entry until a successful reload. Known server validation errors retain inputs and require refreshed details before another attempt. If a POST response is lost, cannot be parsed, or is a server error, the page explicitly says the payment may have been recorded and disables further payment entry until details are refreshed. Review the returned history before deciding whether another submission is needed. There is no automatic retry. A details refresh does not prove an earlier payment was absent; there is no backend idempotency or general duplicate-payment detection.
+
+Selected invoice data is a temporary display snapshot obtained from the API, not a client-side source of truth. Reloading the page reloads saved invoices; select the invoice again to restore its saved history and balances. Selection itself is not persisted. Reload invoice details refreshes the selected panel; Reload invoices refreshes both the main list and selected details. Customer names, invoice numbers, status, dates, amounts, and feedback are rendered using DOM/textContent operations. No client-side storage, framework, or dependency was added.
+
+For this increment, actual examples inspected in the preferred lecture folder were `WEEK 4\cop-5818-week-4-guide.html` (submit/validation examples), and the `public/index.html`, `public/styles.css`, and `public/script.js` entries in both `WEEK 6\COP5818_Week6_Expense_Tracker_App.zip` and `WEEK 7\COP5818_Week7_Expense_Tracker_Project.zip`. The interface follows their select/field labels, DOM rendering, shared busy controls, fetch/JSON errors, and form-feedback patterns.
+
+Frontend money tests now cover partial/exact-final amounts, one-cent and maximum payments, invalid balances/amounts, fully paid invoices, and one-cent overpayments at small, normal, and maximum balances. Manual workflow: create a fictional $600 invoice, select it, record $200 then $150 then $250, and verify paid totals of $200/$350/$600, remaining balances of $400/$250/$0, and final paid status. Attempt $400.01 after the first payment to verify local rejection; try a payment date before the invoice date to verify the server error. Reload the page, reselect the invoice, and inspect saved history.
+
+Actual headless Chrome checks used bundled Playwright, the real Express app on a temporary loopback port, and an isolated temporary SQLite file. All 12 browser check groups passed: empty invoice state, preserved invoice creation, selected loading and empty history, partial payments and overlapping-submit protection, invalid/overpayment/missing-date validation, real date and stale-balance server rejections, multiple/final payments and history order, confirmed-save refresh failures, a lost response after a real successful database write, details failure/reload persistence, exact $0.29 payment, and desktop/375px layouts. SQLite rows were checked directly. Failure cases deliberately intercepted responses; normal requests reached the real API. Screenshots were visually inspected, and the temporary test data was removed. Browser tests were run as a one-off inline Node/Playwright script, not added to npm test. Other browser engines, physical mobile devices, assistive technologies, and multiple-tab duplicate submissions were not tested. Requests have no client timeout; no financial summary dashboard is included.
 
 ## SQLite Database Foundation
 
@@ -164,7 +184,7 @@ Errors use a JSON object such as `{"error":"Invoice number already exists."}`:
 | 415 | POST does not use `application/json` |
 | 500 | Unexpected server/database error; internal details are not returned |
 
-No invoice editing/deletion, real payment processing, or payment form is included. Direct SQL still bypasses the API's calendar and request-type checks. JavaScript JSON parsing happens before validation; clients must send integer-cent JSON values rather than fractional dollar values or numeric literals that already lost precision in their client.
+No invoice editing/deletion or real payment processing is included. Direct SQL still bypasses the API's calendar and request-type checks. JavaScript JSON parsing happens before validation; clients must send integer-cent JSON values rather than fractional dollar values or numeric literals that already lost precision in their client.
 
 ## Simulated Payments and Invoice Balances
 
@@ -277,4 +297,4 @@ npm run test:frontend
 
 The project plan follows the COP5818 P1 Project Proposal instructions and the course Expense Tracker materials. ChatGPT assisted with organizing the initial project scope and drafting this README. Any use of AI for submitted work must follow the course syllabus policy.
 
-Codex also assisted with the Express foundation, SQLite foundation, invoice/payment APIs, calculated invoice balances, financial summary API, and browser invoice creation/listing, including validation, schema constraints, database setup, documentation, and automated verification.
+Codex also assisted with the Express foundation, SQLite foundation, invoice/payment APIs, calculated invoice balances, financial summary API, and browser invoice/payment forms and history, including validation, schema constraints, database setup, documentation, and automated verification.

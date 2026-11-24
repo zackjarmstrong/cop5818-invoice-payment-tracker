@@ -74,7 +74,61 @@
         </table>
       </div>
     </section>
-    <noscript><p>Enable JavaScript to create invoices and load saved records.</p></noscript>
+    <section class="panel" aria-labelledby="payment-heading" id="payment-section">
+      <h2 id="payment-heading">Simulated payments and history</h2>
+      <p>Record fictional payments against a saved invoice. No money is transferred.</p>
+      <div class="selection-controls">
+        <div>
+          <label for="payment-invoice">Select an invoice</label>
+          <select id="payment-invoice" disabled>
+            <option value="">Loading invoices…</option>
+          </select>
+        </div>
+        <button id="reload-invoice-details" type="button" disabled>Reload invoice details</button>
+      </div>
+      <p id="details-message" class="message" role="status" aria-live="polite" aria-atomic="true">Choose an invoice to view its balance and payment history.</p>
+      <div id="selected-invoice-details" hidden>
+        <h3 id="selected-invoice-label"></h3>
+        <dl class="invoice-details">
+          <div><dt>Original amount</dt><dd id="selected-original"></dd></div>
+          <div><dt>Total paid</dt><dd id="selected-paid"></dd></div>
+          <div><dt>Remaining balance</dt><dd id="selected-balance"></dd></div>
+          <div><dt>Status</dt><dd id="selected-status"></dd></div>
+        </dl>
+        <h3>Payment history</h3>
+        <p id="no-payments" hidden>No payments recorded for this invoice.</p>
+        <div id="payment-history-container" class="table-scroll" role="region" aria-label="Payment history" tabindex="0" hidden>
+          <table>
+            <caption class="visually-hidden">Saved payment dates and amounts for the selected invoice</caption>
+            <thead><tr><th scope="col">Payment date</th><th scope="col" class="money">Amount (USD)</th></tr></thead>
+            <tbody id="payment-history"></tbody>
+          </table>
+        </div>
+      </div>
+      <h3>Record a simulated payment</h3>
+      <p id="payment-state">Choose an invoice before entering a payment.</p>
+      <form id="payment-form">
+        <fieldset id="payment-fields" disabled>
+          <legend class="visually-hidden">Payment details</legend>
+          <div class="form-grid">
+            <div class="form-field">
+              <label for="payment-date">Payment date</label>
+              <input id="payment-date" name="payment_date" type="date" required aria-describedby="payment-date-help">
+              <p id="payment-date-help" class="help">On or after the invoice date. Payments after the due date are allowed.</p>
+            </div>
+            <div class="form-field">
+              <label for="payment-amount">Payment amount (USD)</label>
+              <input id="payment-amount" name="payment_amount" type="text" inputmode="decimal" maxlength="32"
+                placeholder="200.00" required aria-describedby="payment-amount-help">
+              <p id="payment-amount-help" class="help">At least $0.01, up to the remaining balance. Use digits and up to two decimal places.</p>
+            </div>
+          </div>
+          <button id="save-payment" type="submit">Record simulated payment</button>
+        </fieldset>
+        <p id="payment-message" class="message" role="status" aria-live="polite" aria-atomic="true"></p>
+      </form>
+    </section>
+    <noscript><p>Enable JavaScript to create invoices, record simulated payments, and load saved records.</p></noscript>
   </main>
 </body>
 </html>

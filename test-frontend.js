@@ -1,5 +1,5 @@
 const assert = require('node:assert/strict');
-const { dollarsToCents, formatCents } = require('./public/app');
+const { dollarsToCents, formatCents, paymentDollarsToCents } = require('./public/app');
 
 for (const [dollars, cents] of [
   ['0.01', 1], ['0.10', 10], ['0.29', 29], ['1', 100], ['1.2', 120],
@@ -30,4 +30,22 @@ for (const cents of [1, 29, 101, 1999, 10001, 60000, 99999999998, 99999999999]) 
   assert.equal(dollarsToCents(formatCents(cents).replace(/[$,]/g, '')), cents);
 }
 console.log('PASS: formatting and reparsing preserve exact cents across the supported invoice range');
-console.log(`All 4 frontend money checks passed on ${process.version}.`);
+for (const [dollars, balance, expected] of [
+  ['0.01', 1, 1], ['0.29', 29, 29], ['200.00', 60000, 20000], ['400.00', 40000, 40000],
+  ['999999999.98', 99999999999, 99999999998], ['999999999.99', 99999999999, 99999999999]
+]) assert.equal(paymentDollarsToCents(dollars, balance), expected);
+console.log('PASS: payment conversion accepts exact partial, one-cent, final-balance, and maximum payments');
+
+for (const value of ['', '0', '-1', '0.001', '1.234', '1e2', '$1.00', '1,000.00', '1000000000.00', null, 200]) {
+  assert.throws(() => paymentDollarsToCents(value, 60000), Error, String(value));
+}
+for (const balance of [0, -1, 1.5, '100', null, undefined, NaN, Infinity, Number.MAX_SAFE_INTEGER + 1]) {
+  assert.throws(() => paymentDollarsToCents('0.01', balance), Error, String(balance));
+}
+console.log('PASS: invalid payment dollars, fully paid invoices, and invalid or unsafe displayed balances are rejected');
+
+for (const [dollars, balance] of [['0.02', 1], ['400.01', 40000], ['999999999.99', 99999999998]]) {
+  assert.throws(() => paymentDollarsToCents(dollars, balance), /cannot exceed/);
+}
+console.log('PASS: integer-cent comparisons reject one-cent overpayments at small, normal, and maximum balances');
+console.log(`All 7 frontend money checks passed on ${process.version}.`);
