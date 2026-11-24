@@ -16,6 +16,15 @@ const insertInvoice = db.prepare(`INSERT INTO invoices
   (customer_name, invoice_number, invoice_date, due_date, amount_cents)
   VALUES (?, ?, ?, ?, ?)`);
 const insertPayment = db.prepare('INSERT INTO payments (invoice_id, payment_date, amount_cents) VALUES (?, ?, ?)').safeIntegers(true);
+// Independent sums avoid multiplying invoice amounts by the number of payments.
+// A single statement reads all totals and integrity checks from one snapshot.
+const financialSummary = db.prepare(`SELECT
+  (SELECT COALESCE(SUM(amount_cents), 0) FROM invoices) AS total_invoiced_cents,
+  (SELECT COALESCE(SUM(amount_cents), 0) FROM payments) AS total_paid_cents,
+  EXISTS(SELECT 1 FROM invoices WHERE amount_cents <
+    (SELECT COALESCE(SUM(amount_cents), 0) FROM payments WHERE invoice_id = invoices.id)) AS has_overpaid_invoice,
+  EXISTS(SELECT 1 FROM payments LEFT JOIN invoices ON invoices.id = payments.invoice_id
+    WHERE invoices.id IS NULL) AS has_orphan_payment`).safeIntegers(true);
 
 function safeNumber(value) {
   if (value < BigInt(Number.MIN_SAFE_INTEGER) || value > BigInt(Number.MAX_SAFE_INTEGER)) {
@@ -81,6 +90,19 @@ function isCalendarDate(value) {
 
 app.get('/api/invoices', (req, res) => {
   res.json(allInvoices.all().map(toInvoice));
+});
+
+app.get('/api/summary', (req, res) => {
+  const totals = financialSummary.get();
+  if (totals.has_overpaid_invoice !== 0n || totals.has_orphan_payment !== 0n) {
+    throw new Error('Stored payments are inconsistent with invoices.');
+  }
+  const outstanding = totals.total_invoiced_cents - totals.total_paid_cents;
+  res.json({
+    total_invoiced_cents: safeNumber(totals.total_invoiced_cents),
+    total_paid_cents: safeNumber(totals.total_paid_cents),
+    total_outstanding_cents: safeNumber(outstanding)
+  });
 });
 
 app.get('/api/invoices/:id', (req, res) => {

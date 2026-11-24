@@ -41,7 +41,7 @@ Testing will check financial calculations, invalid inputs, the complete browser-
 
 ## Scope and Current Status
 
-The project serves a static homepage, initializes SQLite, and provides invoice creation/retrieval, simulated payment recording, and calculated invoice balances/statuses with dated payment history. Forms, real payment processing, and financial summary endpoints are not implemented yet.
+The project serves a static homepage, initializes SQLite, and provides invoice creation/retrieval, simulated payment recording, calculated invoice balances/statuses with dated payment history, and financial summary totals. Frontend forms and dashboard components and real payment processing are not implemented yet.
 
 The project will run locally and will not process real payments. Bank connections, user authentication, multiple currencies, and public deployment are outside the planned scope.
 
@@ -94,6 +94,7 @@ The course Week 6 and Week 7 server, API test, and README examples were inspecte
 | POST | `/api/invoices` | `201`, saved invoice with calculated fields, and `Location: /api/invoices/<id>` |
 | GET | `/api/invoices/:id` | `200`, invoice with calculated fields and a `payments` history array |
 | POST | `/api/invoices/:id/payments` | `201`, saved payment object, and `Location: /api/invoices/<id>` pointing to the updated invoice |
+| GET | `/api/summary` | `200` and exact integer-cent totals for all invoices and payments |
 
 POST `/api/invoices` requires `Content-Type: application/json` and all five fields:
 
@@ -138,7 +139,7 @@ Errors use a JSON object such as `{"error":"Invoice number already exists."}`:
 | 415 | POST does not use `application/json` |
 | 500 | Unexpected server/database error; internal details are not returned |
 
-No invoice editing/deletion, summary endpoint, real payment processing, or invoice/payment forms are included. Direct SQL still bypasses the API's calendar and request-type checks. JavaScript JSON parsing happens before validation; clients must send integer-cent JSON values rather than fractional dollar values or numeric literals that already lost precision in their client.
+No invoice editing/deletion, real payment processing, or invoice/payment forms are included. Direct SQL still bypasses the API's calendar and request-type checks. JavaScript JSON parsing happens before validation; clients must send integer-cent JSON values rather than fractional dollar values or numeric literals that already lost precision in their client.
 
 ## Simulated Payments and Invoice Balances
 
@@ -205,6 +206,37 @@ For this increment, the following actual entries were inspected in the preferred
 
 The implementation follows their Express validation/errors, prepared SQL, `db.transaction` callbacks, temporary-database testing, and separate-process persistence checks. Immediate transaction locking and exact aggregate reads extend those patterns to enforce payment integrity; no schema changes were needed.
 
+## Financial Summary API
+
+GET `/api/summary` returns HTTP `200` and exactly these three JSON fields. For a $600 invoice with $200 paid:
+
+```json
+{
+  "total_invoiced_cents": 60000,
+  "total_paid_cents": 20000,
+  "total_outstanding_cents": 40000
+}
+```
+
+An empty database returns all three values as zero. Totals include all saved records, without date or status filters. Invoice and payment amounts are summed separately using prepared SQL, so an invoice with several payments is counted once. `total_outstanding_cents` is exactly `total_invoiced_cents - total_paid_cents`. Nothing is stored in summary columns or additional tables, and the endpoint does not change records.
+
+One SQL statement reads both sums and integrity checks from a single database snapshot. The statement uses `safeIntegers(true)`; totals remain BigInt through subtraction. Each returned field must fit JavaScript's safe-integer range before conversion to a JSON number. There is no invoice-count limit. A valid total may be as large as `9007199254740991` cents; a larger aggregate returns HTTP `500` with `{"error":"Server error."}` rather than a rounded number. SQLite signed 64-bit `SUM` overflow also returns this error. This detects out-of-range results; it does not provide arbitrary-size totals in JSON.
+
+The endpoint rejects inconsistent stored data: payments exceeding any individual invoice amount, even if other invoices would make the overall outstanding total positive, and orphan payments inserted outside foreign-key enforcement. Such data returns the same generic JSON `500` without altering records. The existing schema enforces positive integer amounts; this endpoint does not audit calendar dates or detect duplicate payment submissions. Existing payment retry/idempotency limitations still apply.
+
+Independent fictional test expectations, all in cents:
+
+| Saved state | Invoiced | Paid | Outstanding |
+| --- | ---: | ---: | ---: |
+| Empty | 0 | 0 | 0 |
+| One $600 unpaid invoice | 60000 | 0 | 60000 |
+| After a $200 payment | 60000 | 20000 | 40000 |
+| Invoices $600, $250, $0.29; payments $200, $100, $150, $0.01 | 85029 | 45001 | 40028 |
+| After the first invoice's final $250 payment | 85029 | 70001 | 15028 |
+| After paying the remaining $150 and $0.28 | 85029 | 85029 | 0 |
+
+For this increment, `server.js` and `public/script.js` were inspected in both the Week 6 and Week 7 Expense Tracker ZIPs under `C:\Users\zackj\Documents\SCHOOL\COP5818\COP5818 LECTURE MATERIAL`. Their `updateSummary()` functions calculate income, expenses, and the difference from saved transaction data in the browser; they do not supply this invoice summary endpoint. This project adapts that calculation pattern to server-side integer cents, using the Week 7 prepared-SQL pattern and the existing exact-integer handling.
+
 ## Automated API and Database Tests
 
 ```sh
@@ -213,10 +245,10 @@ npm run test:db
 npm run test:api
 ```
 
-`npm test` runs both suites; the other commands run one suite. Use `npm.cmd` if PowerShell blocks `npm.ps1`. API tests use Node's built-in assert/fetch tools, a loopback server on a temporary port, and a separate temporary SQLite file selected through `DB_FILE`. They verify invoice behavior and SQLite rows, rejected requests without mutation, duplicate numbers, date/type/amount validation, exact cent boundaries, parameterized SQL, unpaid/partial/paid transitions, accumulated payments, one-cent overpayments, dated history, competing requests, and persistence by reopening the file and API in a separate Node process. Deliberately unsafe direct-SQL test records verify that precision errors fail without rounded balances. Both suites close and remove their temporary databases. No test records are added to the application database.
+`npm test` runs both suites; the other commands run one suite. Use `npm.cmd` if PowerShell blocks `npm.ps1`. API tests use Node's built-in assert/fetch tools, a loopback server on a temporary port, and a separate temporary SQLite file selected through `DB_FILE`. They verify invoice behavior and SQLite rows, rejected requests without mutation, duplicate numbers, date/type/amount validation, exact cent boundaries, parameterized SQL, unpaid/partial/paid transitions, accumulated payments, one-cent overpayments, dated history, competing requests, and persistence by reopening the file and API in a separate Node process. Summary tests verify the independent expectations above, unchanged totals after rejected payments, a fresh process reopening the database, exact safe-integer boundaries, inconsistent data, and SQLite overflow in either table. Deliberately unsafe direct-SQL fixtures reach aggregate boundaries without creating enormous numbers of invoices; these fixtures bypass the invoice API limit only inside the temporary test database. Both suites close and remove their temporary databases. No test records are added to the application database.
 
 ## Planning Sources and Assistance
 
 The project plan follows the COP5818 P1 Project Proposal instructions and the course Expense Tracker materials. ChatGPT assisted with organizing the initial project scope and drafting this README. Any use of AI for submitted work must follow the course syllabus policy.
 
-Codex also assisted with the Express foundation, SQLite foundation, invoice/payment APIs, and calculated invoice balances, including validation, schema constraints, database setup, documentation, and automated verification.
+Codex also assisted with the Express foundation, SQLite foundation, invoice/payment APIs, calculated invoice balances, and financial summary API, including validation, schema constraints, database setup, documentation, and automated verification.

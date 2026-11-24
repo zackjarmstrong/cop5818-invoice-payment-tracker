@@ -422,6 +422,173 @@ process.env.DB_FILE = filename;
       }
     });
 
+    // The earlier invoice/payment checks are complete. Reset only this temporary
+    // test database to independently specified financial-summary examples.
+    function clearSummaryFixtures() {
+      db.prepare('DELETE FROM payments').run();
+      db.prepare('DELETE FROM invoices').run();
+    }
+
+    async function assertSummary(total_invoiced_cents, total_paid_cents, total_outstanding_cents) {
+      const result = await call('/api/summary');
+      assert.equal(result.status, 200);
+      assert.deepEqual(result.data, { total_invoiced_cents, total_paid_cents, total_outstanding_cents });
+      assert.equal(result.data.total_outstanding_cents, result.data.total_invoiced_cents - result.data.total_paid_cents);
+      for (const value of Object.values(result.data)) assert.ok(Number.isSafeInteger(value));
+    }
+
+    async function createSummaryInvoice(invoice_number, amount_cents) {
+      const result = await call('/api/invoices', 'POST', { ...input, invoice_number, amount_cents });
+      assert.equal(result.status, 201);
+      return result.data.id;
+    }
+
+    async function paySummaryInvoice(id, amount_cents) {
+      const result = await call(`/api/invoices/${id}/payments`, 'POST', {
+        payment_date: '2026-11-03', amount_cents
+      });
+      assert.equal(result.status, 201);
+    }
+
+    await check('Summary A: an empty database returns exactly three zero totals', async () => {
+      clearSummaryFixtures();
+      await assertSummary(0, 0, 0);
+    });
+
+    let firstSummaryId;
+    let secondSummaryId;
+    let centSummaryId;
+    await check('Summary B: one unpaid $600 invoice returns 60000 invoiced, 0 paid, 60000 outstanding', async () => {
+      firstSummaryId = await createSummaryInvoice('SUMMARY-600', 60000);
+      await assertSummary(60000, 0, 60000);
+    });
+
+    await check('Summary C: a $200 payment returns 60000 invoiced, 20000 paid, 40000 outstanding', async () => {
+      await paySummaryInvoice(firstSummaryId, 20000);
+      await assertSummary(60000, 20000, 40000);
+    });
+
+    await check('Summary D: multiple invoices/payments return 85029 invoiced, 45001 paid, 40028 outstanding', async () => {
+      secondSummaryId = await createSummaryInvoice('SUMMARY-250', 25000);
+      centSummaryId = await createSummaryInvoice('SUMMARY-29-CENTS', 29);
+      await paySummaryInvoice(secondSummaryId, 10000);
+      await paySummaryInvoice(firstSummaryId, 15000);
+      await paySummaryInvoice(centSummaryId, 1);
+      await assertSummary(85029, 45001, 40028);
+      // Independently verify saved amounts, including multiple payments per invoice.
+      assert.deepEqual(db.prepare('SELECT amount_cents FROM invoices ORDER BY id').all(),
+        [{ amount_cents: 60000 }, { amount_cents: 25000 }, { amount_cents: 29 }]);
+      assert.deepEqual(db.prepare('SELECT amount_cents FROM payments ORDER BY id').all(),
+        [{ amount_cents: 20000 }, { amount_cents: 10000 }, { amount_cents: 15000 }, { amount_cents: 1 }]);
+    });
+
+    await check('Summary G: rejected overpayment and invalid payment leave all totals unchanged', async () => {
+      await rejectsPayment({ payment_date: '2026-11-03', amount_cents: 25001 }, String(firstSummaryId));
+      await assertSummary(85029, 45001, 40028);
+      await rejectsPayment({ payment_date: '2026-11-03', amount_cents: 0 }, String(firstSummaryId));
+      await assertSummary(85029, 45001, 40028);
+    });
+
+    await check('Summary E: a final $250 payment reduces outstanding to 15028 without changing invoiced', async () => {
+      await paySummaryInvoice(firstSummaryId, 25000);
+      await assertSummary(85029, 70001, 15028);
+    });
+
+    await check('Summary F: all fully paid invoices return 85029 invoiced, 85029 paid, zero outstanding', async () => {
+      await paySummaryInvoice(secondSummaryId, 15000);
+      await paySummaryInvoice(centSummaryId, 28);
+      await assertSummary(85029, 85029, 0);
+    });
+
+    await check('Summary H: a fresh process and database connection return the same saved totals', async () => {
+      const output = execFileSync(process.execPath, ['-e', `
+        const app = require('./server');
+        const db = require('./db');
+        const server = app.listen(0, '127.0.0.1', async () => {
+          try {
+            const response = await fetch('http://127.0.0.1:' + server.address().port + '/api/summary');
+            if (response.status !== 200) throw new Error('Summary request failed');
+            console.log(JSON.stringify(await response.json()));
+          } catch (error) { console.error(error); process.exitCode = 1; }
+          finally { server.close(() => db.close()); }
+        });
+      `], { cwd: __dirname, env: process.env, encoding: 'utf8' });
+      assert.deepEqual(JSON.parse(output), {
+        total_invoiced_cents: 85029, total_paid_cents: 85029, total_outstanding_cents: 0
+      });
+    });
+
+    // Direct-SQL fixtures exercise limits that normal API-sized records would
+    // otherwise require a very large number of invoices to reach.
+    const insertSummaryInvoice = db.prepare(`INSERT INTO invoices
+      (customer_name, invoice_number, invoice_date, due_date, amount_cents)
+      VALUES ('Summary Boundary Test', ?, '2026-11-01', '2026-11-30', ?)`);
+    const insertSummaryPayment = db.prepare('INSERT INTO payments (invoice_id, payment_date, amount_cents) VALUES (?, ?, ?)');
+
+    async function assertSummaryError(messagePattern) {
+      const invoices = db.prepare('SELECT * FROM invoices ORDER BY id').safeIntegers(true).all();
+      const payments = db.prepare('SELECT * FROM payments ORDER BY id').safeIntegers(true).all();
+      const logError = console.error;
+      const errors = [];
+      console.error = (error) => errors.push(error);
+      try {
+        const result = await call('/api/summary');
+        assert.equal(result.status, 500);
+        assert.deepEqual(result.data, { error: 'Server error.' });
+        assert.equal(errors.length, 1);
+        assert.match(errors[0].message, messagePattern);
+        assert.deepEqual(db.prepare('SELECT * FROM invoices ORDER BY id').safeIntegers(true).all(), invoices);
+        assert.deepEqual(db.prepare('SELECT * FROM payments ORDER BY id').safeIntegers(true).all(), payments);
+      } finally {
+        console.error = logError;
+      }
+    }
+
+    await check('Summary I: exact MAX_SAFE_INTEGER aggregates are returned; one cent above is rejected without rounding', async () => {
+      clearSummaryFixtures();
+      insertSummaryInvoice.run('SAFE-1', 9007199254740989n);
+      insertSummaryInvoice.run('SAFE-2', 2);
+      await assertSummary(9007199254740991, 0, 9007199254740991);
+      insertSummaryPayment.run(1, '2026-11-03', 9007199254740989n);
+      insertSummaryPayment.run(2, '2026-11-03', 2);
+      await assertSummary(9007199254740991, 9007199254740991, 0);
+      insertSummaryInvoice.run('UNSAFE-1', 1);
+      await assertSummaryError(/outside the safe JSON number range/);
+      insertSummaryPayment.run(3, '2026-11-03', 1);
+      await assertSummaryError(/outside the safe JSON number range/);
+    });
+
+    await check('Summary I: overpaid invoices are rejected even when the overall outstanding total would be positive', async () => {
+      clearSummaryFixtures();
+      insertSummaryInvoice.run('INCONSISTENT-1', 100);
+      insertSummaryInvoice.run('INCONSISTENT-2', 100);
+      insertSummaryPayment.run(1, '2026-11-03', 101);
+      await assertSummaryError(/inconsistent with invoices/);
+    });
+
+    await check('Summary I: orphan payment data is rejected instead of producing a misleading summary', async () => {
+      clearSummaryFixtures();
+      db.pragma('foreign_keys = OFF');
+      try {
+        insertSummaryPayment.run(999, '2026-11-03', 1);
+      } finally {
+        db.pragma('foreign_keys = ON');
+      }
+      await assertSummaryError(/inconsistent with invoices/);
+    });
+
+    await check('Summary I: SQLite SUM overflow in invoices or payments returns JSON 500 without mutation', async () => {
+      clearSummaryFixtures();
+      insertSummaryInvoice.run('OVERFLOW-1', 9223372036854775807n);
+      insertSummaryInvoice.run('OVERFLOW-2', 1);
+      await assertSummaryError(/integer overflow/i);
+      db.prepare('DELETE FROM invoices WHERE id = 2').run();
+      insertSummaryPayment.run(1, '2026-11-03', 9223372036854775807n);
+      insertSummaryPayment.run(1, '2026-11-03', 1);
+      await assertSummaryError(/integer overflow/i);
+      clearSummaryFixtures();
+    });
+
     console.log(`All ${checks} API checks passed on ${process.version}.`);
   } finally {
     if (server) await new Promise((resolve) => server.close(resolve));
