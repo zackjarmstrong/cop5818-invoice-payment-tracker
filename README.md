@@ -45,7 +45,7 @@ The project provides browser invoice creation/listing, simulated payment entry, 
 
 The project will run locally and will not process real payments. Bank connections, user authentication, multiple currencies, and public deployment are outside the planned scope.
 
-Fictional sample data, source acknowledgments, and further testing instructions will be added as implementation progresses.
+The final fictional demonstration dataset and manual reproduction steps are documented below. Course references and assistance are documented in the relevant sections and under Planning Sources and Assistance.
 
 ## Local Setup and Run
 
@@ -59,6 +59,154 @@ npm start
 Open http://127.0.0.1:3000 to create invoices and view the saved invoice list. Stop the server with Ctrl+C in the terminal where it is running.
 
 If PowerShell blocks `npm.ps1`, use `npm.cmd install` and `npm.cmd start` instead.
+
+## Final Fictional Demonstration and Manual Tests
+
+This is the reproducible final demonstration dataset for manual testing, screenshots, and the recording. All data is fictional. The expectations below were calculated independently before execution; **all eight manual tests are NOT RUN**. Earlier automated/browser checks described elsewhere do not constitute results for these final manual tests.
+
+### Disposable database and startup (Windows PowerShell)
+
+Stop any existing server with Ctrl+C before beginning, so port 3000 serves the intended database. Open PowerShell in this repository's root folder (the folder containing `package.json`). Install dependencies with `npm.cmd install` if needed. Then run:
+
+```powershell
+$demoDbPath = Join-Path -Path $env:TEMP -ChildPath ('cop5818-demo-' + [guid]::NewGuid().ToString('N') + '.db')
+if (Test-Path -LiteralPath $demoDbPath) { throw 'Choose a new, unused demo database path.' }
+$env:DB_FILE = $demoDbPath
+Write-Output "Demo database path: $env:DB_FILE"
+npm.cmd start
+```
+
+Save the printed absolute path in the test notes. These commands select a unique file in the existing Windows TEMP directory, outside the repository. They do not copy or delete the normal `invoice-payment-tracker.db`. The file is created only when startup loads `db.js`; the application creates its two tables and inserts no sample records. PowerShell's process environment is inherited by `npm.cmd` and Node, so the server uses this `DB_FILE` instead of the default database. Do not import `db.js` just to inspect data because importing it initializes the database.
+
+Open http://127.0.0.1:3000. Keep the server terminal open; use a second PowerShell terminal in the repository root for the API/SQLite checks below. API commands contact the running server and do not choose its database themselves. Confirm the server was started with the printed demo path before making requests.
+
+### Fixed inputs and browser entry
+
+Use Create invoice to enter the following fields, then choose Save invoice. Enter amounts without dollar signs or commas. Date controls may display dates according to Windows/browser locale; select the exact calendar dates shown here.
+
+| Invoice number | Customer name | Invoice date | Due date | Dollar amount entered |
+|---|---|---|---|---:|
+| INV-1001 | Sample Design Co | 2026-11-20 | 2026-12-01 | 600.00 |
+| INV-1002 | Harbor Bakery | 2026-11-20 | 2026-12-05 | 250.00 |
+| INV-1003 | Penny Demo Co | 2026-11-20 | 2026-12-01 | 0.01 |
+
+Create only the first two invoices in T1. Create INV-1003 later in T6. In Simulated payments and history, select the matching invoice, enter the payment date and dollar amount, and choose Record simulated payment once. Wait for confirmation and refreshed details/history, invoice list, and summary before continuing.
+
+| Test/stage | Selected invoice | Payment date | Dollar amount entered |
+|---|---|---|---:|
+| T2 | INV-1001 | 2026-11-21 | 200.00 |
+| T3, first payment | INV-1001 | 2026-11-22 | 100.00 |
+| T3, final payment | INV-1001 | 2026-11-23 | 300.00 |
+| T6 | INV-1003 | 2026-11-24 | 0.01 |
+
+Do not record a payment for INV-1002. If a response is lost or an error says a payment may have been recorded, reload invoice details and review history before deciding whether to retry. Do not blindly resubmit. A refresh error after a confirmed save does not undo the save; reload the affected display before recording evidence.
+
+### Independently calculated expected stages
+
+All summary columns below are U.S. dollars. The API/SQLite values are integer cents: for example, $600.00 is `60000`, and $0.01 is `1`.
+
+| Stage | INV-1001 paid / balance / status | Other invoices | Total invoiced | Total paid | Total outstanding |
+|---|---|---|---:|---:|---:|
+| T7: empty database | Not present | None | $0.00 | $0.00 | $0.00 |
+| T1: first two invoices | $0.00 / $600.00 / unpaid | INV-1002: $250.00 balance, unpaid | $850.00 | $0.00 | $850.00 |
+| T2: $200 payment | $200.00 / $400.00 / partially paid | INV-1002 unchanged | $850.00 | $200.00 | $650.00 |
+| T3: additional $100 | $300.00 / $300.00 / partially paid | INV-1002 unchanged | $850.00 | $300.00 | $550.00 |
+| T3: final $300 | $600.00 / $0.00 / paid | INV-1002 unchanged | $850.00 | $600.00 | $250.00 |
+| T4 and T5: rejected submissions | Unchanged: paid | INV-1002 unchanged | $850.00 | $600.00 | $250.00 |
+| T6: create INV-1003 | Unchanged: paid | INV-1003: $0.01 balance, unpaid | $850.01 | $600.00 | $250.01 |
+| T6: pay INV-1003 exactly | Unchanged: paid | INV-1003: $0.01 paid, $0.00 balance, paid | $850.01 | $600.01 | $250.00 |
+| T8: stop/restart | Unchanged: paid | INV-1002 unpaid; INV-1003 paid | $850.01 | $600.01 | $250.00 |
+
+Independent final arithmetic: invoiced = `60000 + 25000 + 1 = 85001` cents; paid = `20000 + 10000 + 30000 + 1 = 60001` cents; outstanding = `85001 - 60001 = 25000` cents. INV-1001's balance is `60000 - (20000 + 10000 + 30000) = 0`; INV-1002's is `25000`; INV-1003's is `1 - 1 = 0`.
+
+### Eight manual tests: execute T7, T1, T2, T3, T4, T5, T6, T8
+
+Actual results and Pass/Fail must be recorded separately after execution. No expected value in this table is an observed result. Evidence references are planned, not captured evidence.
+
+| Test ID | Input/action | Expected result | Actual result | Pass/Fail | Planned evidence |
+|---|---|---|---|---|---|
+| T7 | On the new empty database, load the page; run the missing-invoice command below. | Empty invoice feedback, no payable selection, three $0.00 summary totals; GET of ID 999999 returns 404. No records created. | NOT RUN | NOT RUN | Recording/log: empty page and 404 |
+| T1 | Create INV-1001 and INV-1002 using the exact table inputs. Inspect browser Network requests, GET results, and SQLite rows. | Two POST responses are 201; JSON amounts are 60000 and 25000 cents. Two invoices, zero payments; both unpaid; summary $850.00 / $0.00 / $850.00. | NOT RUN | NOT RUN | S1: invoices/summary; request and SQLite output |
+| T2 | Select INV-1001 and record 200.00 dated 2026-11-21. | One payment saved; $200.00 paid, $400.00 balance, partially paid; dated history and summary $850.00 / $200.00 / $650.00. | NOT RUN | NOT RUN | S2: selected details/history and summary |
+| T3 | Add 100.00 dated 2026-11-22, then 300.00 dated 2026-11-23 to INV-1001. | Intermediate summary $850.00 / $300.00 / $550.00; final summary $850.00 / $600.00 / $250.00. INV-1001 paid with zero balance; three payments displayed in date/ID server order. | NOT RUN | NOT RUN | S3: paid status, three history rows, summary; recording |
+| T4 | Try an invoice with customer name empty, invoice number INV-REQUIRED, dates 2026-11-20 / 2026-12-01, and amount 1.00. | Browser required-field feedback blocks submission. No POST, no saved invoice; two invoices/three payments and prior summary unchanged. Clear this unsaved form afterward. | NOT RUN | NOT RUN | Recording/log and Network panel |
+| T5 | Select INV-1002; try payment 250.01 dated 2026-11-24. Then run the isolated overpayment API command below. | Browser blocks the one-cent overpayment without POST; direct API returns 400 with JSON error. Two invoices/three payments remain; INV-1002 unpaid with $250.00 balance; summary unchanged. | NOT RUN | NOT RUN | S4: rejection and unchanged balance; API/SQLite output |
+| T6 | Create INV-1003 for 0.01, then record exactly 0.01 dated 2026-11-24. | Minimum positive cent accepted. Summary after creation $850.01 / $600.00 / $250.01; after payment $850.01 / $600.01 / $250.00. INV-1003 paid, zero balance. Three invoices/four payments. | NOT RUN | NOT RUN | Recording, API and SQLite output |
+| T8 | Stop and restart with the same DB_FILE using the procedure below; reload the browser and reselect invoices. | Three invoices/four payments persist. INV-1001 and INV-1003 paid; INV-1002 unpaid. Dates/amounts unchanged; final summary $850.01 / $600.01 / $250.00. | NOT RUN | NOT RUN | Recording: stop/restart, restored history/summary; SQLite output |
+
+For screenshots S1-S4, include the test ID in each caption/filename and capture the corresponding stage before moving on. Reuse these exact inputs and stage expectations in the final report and recorded demonstration.
+
+### Read-only checks and rejected API requests
+
+In the second PowerShell terminal, run this at T7. ID 999999 is absent from the new empty demo database. The catch block works with Windows PowerShell's non-success HTTP exceptions and prints the actual status and available error body; a connection failure is rethrown instead of being reported as 404.
+
+```powershell
+try {
+    $response = Invoke-WebRequest -UseBasicParsing -Uri 'http://127.0.0.1:3000/api/invoices/999999'
+    Write-Output "Unexpected HTTP status: $($response.StatusCode)"
+    Write-Output $response.Content
+} catch {
+    if ($null -eq $_.Exception.Response) { throw }
+    Write-Output "HTTP status: $([int]$_.Exception.Response.StatusCode)"
+    Write-Output $_.ErrorDetails.Message
+}
+```
+
+At T5, use the actual ID retrieved by invoice number rather than assuming an ID. This guard requires the expected unpaid $250 invoice. The submitted integer amount is one cent above its entire original value and must be rejected, not recorded.
+
+```powershell
+$invoices = @(Invoke-RestMethod -Uri 'http://127.0.0.1:3000/api/invoices')
+$matchesForDemo = @($invoices | Where-Object { $_.invoice_number -eq 'INV-1002' })
+if ($matchesForDemo.Count -ne 1) { throw 'Expected exactly one demo INV-1002.' }
+$demoInvoice = $matchesForDemo[0]
+if ($demoInvoice.customer_name -ne 'Harbor Bakery' -or $demoInvoice.amount_cents -ne 25000 -or $demoInvoice.balance_cents -ne 25000) {
+    throw 'Unexpected demo invoice state; stop and inspect before testing.'
+}
+$body = @{ payment_date = '2026-11-24'; amount_cents = 25001 } | ConvertTo-Json -Compress
+try {
+    $response = Invoke-WebRequest -UseBasicParsing -Uri "http://127.0.0.1:3000/api/invoices/$($demoInvoice.id)/payments" -Method Post -ContentType 'application/json' -Body $body
+    Write-Output "Unexpected HTTP status: $($response.StatusCode)"
+    Write-Output $response.Content
+} catch {
+    if ($null -eq $_.Exception.Response) { throw }
+    Write-Output "HTTP status: $([int]$_.Exception.Response.StatusCode)"
+    Write-Output $_.ErrorDetails.Message
+}
+```
+
+Expected statuses are 404 and 400 respectively; record the actual status/body. Confirm unchanged rows and totals after T5. These read-only API commands can also be used at each stage:
+
+```powershell
+Invoke-RestMethod -Uri 'http://127.0.0.1:3000/api/invoices' | ConvertTo-Json -Depth 6
+Invoke-RestMethod -Uri 'http://127.0.0.1:3000/api/summary' | ConvertTo-Json
+```
+
+For direct SQLite evidence, set `DB_FILE` in the second terminal to the **exact path printed by the server terminal**, replacing the example placeholder below. Run from the repository root so Node can find better-sqlite3. This opens an existing file read-only, does not import `db.js`, and cannot initialize a missing file. Query output includes the invoice IDs referenced by payment rows.
+
+```powershell
+$env:DB_FILE = 'PASTE THE PRINTED ABSOLUTE DEMO DATABASE PATH HERE'
+if (-not (Test-Path -LiteralPath $env:DB_FILE -PathType Leaf)) { throw 'Existing demo database required.' }
+node -e "const Database = require('better-sqlite3'); const db = new Database(process.env.DB_FILE, { readonly: true, fileMustExist: true }); try { console.log(JSON.stringify({ invoices: db.prepare('SELECT * FROM invoices ORDER BY id').all(), payments: db.prepare('SELECT * FROM payments ORDER BY payment_date, id').all() }, null, 2)); } finally { db.close(); }"
+```
+
+### Stop, restart, and begin another clean run
+
+For T8, press Ctrl+C in the original server terminal. Confirm the process exits and the URL no longer responds before restarting. In that same terminal, the environment variable remains set:
+
+```powershell
+Write-Output "Restarting demo database: $env:DB_FILE"
+if ([string]::IsNullOrWhiteSpace($env:DB_FILE)) { throw 'Set the saved absolute demo path before restarting.' }
+if (-not (Test-Path -LiteralPath $env:DB_FILE -PathType Leaf)) { throw 'The saved demo database must already exist.' }
+npm.cmd start
+```
+
+Reload the browser, select INV-1001 and INV-1003 again, and verify T8's expected history/statuses and summary. Do not re-enter invoices/payments during persistence verification. If the terminal was closed, open PowerShell in the repository root and set `$env:DB_FILE` to the saved absolute demo path before running the restart block. Do not generate a new path for T8.
+
+To begin another clean run, stop the server and repeat the unique-path startup block at the beginning of this section. This selects a different, unused demo file; no database needs to be deleted. Repeat T7 first. Retain old demo paths with their evidence notes. To return to normal application use later, stop the demo server, run `Remove-Item Env:DB_FILE -ErrorAction SilentlyContinue` in its terminal, and then `npm.cmd start`; that explicitly selects the normal database again.
+
+### Source ZIP exclusions
+
+The demo database lives outside the repository and must remain outside the source ZIP. Do not copy it into the project or include the TEMP directory. Reproduction uses the documented inputs above, not a populated database. Exclude the normal application database, all other local SQLite files and sidecars, `node_modules`, secrets, and real financial data. Existing Git ignore rules cover database files and dependencies, but a ZIP tool does not automatically honor `.gitignore`; inspect the archive's contents explicitly. Include source, package.json, package-lock.json, schema.sql, db.js, tests, and this README.
 
 ## Browser Invoice Creation and Listing
 
@@ -81,7 +229,7 @@ Frontend references inspected under `C:\Users\zackj\Documents\SCHOOL\COP5818\COP
 
 The implementation follows their semantic fields, responsive panels, event listeners, safe rendering, fetch/errors, busy state, and save feedback. Exact text-to-cent conversion replaces floating-point dollar parsing.
 
-Run `npm run test:frontend` for nine money/payment/summary validation test groups, or `npm test` for all suites. To check manually, start the server, save a fictional $600.00 invoice, and verify $600.00 original, $0.00 paid, $600.00 remaining, and unpaid status. Try duplicate numbers, reversed dates, malformed amounts, and amounts above the limit; errors should appear and inputs remain. Reload invoices to read saved records again.
+Run `npm run test:frontend` for nine money/payment/summary validation test groups, or `npm test` for all suites. For the final manual invoice walkthrough, use T7 and T1 in [Final Fictional Demonstration and Manual Tests](#final-fictional-demonstration-and-manual-tests).
 
 Actual headless Chrome was tested using bundled Playwright and a separate temporary SQLite file; no browser-testing dependency was added. Checks covered initial GET/loading/empty states, form-to-API-to-SQLite creation, all table columns, required fields, invalid money without POST, duplicate/date server errors, exact $0.29 and maximum values, text-only markup rendering, refresh/network failures and recovery, persisted rows on reload, and desktop/375px layouts. Desktop/mobile screenshots were visually inspected. Other browser engines, physical mobile devices, and assistive technologies were not tested.
 
@@ -101,7 +249,7 @@ Selected invoice data is a temporary display snapshot obtained from the API, not
 
 For this increment, actual examples inspected in the preferred lecture folder were `WEEK 4\cop-5818-week-4-guide.html` (submit/validation examples), and the `public/index.html`, `public/styles.css`, and `public/script.js` entries in both `WEEK 6\COP5818_Week6_Expense_Tracker_App.zip` and `WEEK 7\COP5818_Week7_Expense_Tracker_Project.zip`. The interface follows their select/field labels, DOM rendering, shared busy controls, fetch/JSON errors, and form-feedback patterns.
 
-Frontend money tests now cover partial/exact-final amounts, one-cent and maximum payments, invalid balances/amounts, fully paid invoices, and one-cent overpayments at small, normal, and maximum balances. Manual workflow: create a fictional $600 invoice, select it, record $200 then $150 then $250, and verify paid totals of $200/$350/$600, remaining balances of $400/$250/$0, and final paid status. Attempt $400.01 after the first payment to verify local rejection; try a payment date before the invoice date to verify the server error. Reload the page, reselect the invoice, and inspect saved history.
+Frontend money tests cover partial/exact-final amounts, one-cent and maximum payments, invalid balances/amounts, fully paid invoices, and one-cent overpayments at small, normal, and maximum balances. For the final manual payment/history walkthrough, use T2, T3, T5, T6, and T8 in [Final Fictional Demonstration and Manual Tests](#final-fictional-demonstration-and-manual-tests).
 
 Actual headless Chrome checks used bundled Playwright, the real Express app on a temporary loopback port, and an isolated temporary SQLite file. All 12 browser check groups passed: empty invoice state, preserved invoice creation, selected loading and empty history, partial payments and overlapping-submit protection, invalid/overpayment/missing-date validation, real date and stale-balance server rejections, multiple/final payments and history order, confirmed-save refresh failures, a lost response after a real successful database write, details failure/reload persistence, exact $0.29 payment, and desktop/375px layouts. SQLite rows were checked directly. Failure cases deliberately intercepted responses; normal requests reached the real API. Screenshots were visually inspected, and the temporary test data was removed. Browser tests were run as a one-off inline Node/Playwright script, not added to npm test. Other browser engines, physical mobile devices, assistive technologies, and multiple-tab duplicate submissions were not tested. Requests have no client timeout; the financial summary dashboard is documented separately below.
 
@@ -121,7 +269,7 @@ The semantic section has three labeled definition-list values, a Reload summary 
 
 For this increment, the actual summary HTML/CSS, `updateSummary()`, and fetch/error examples were inspected in `public/index.html`, `public/styles.css`, and `public/script.js` inside each Week 5, Week 6, and Week 7 Expense Tracker ZIP under `C:\Users\zackj\Documents\SCHOOL\COP5818\COP5818 LECTURE MATERIAL`. Their labeled totals, grid layout, DOM text updates, and loading/error feedback were reused as patterns. Their browser-side financial calculations were not copied; this dashboard reads the existing server summary endpoint.
 
-Run `npm run test:frontend` for nine money/payment/summary validation groups or `npm test` for the complete suite. Manual dashboard check: start with a fresh database, verify three $0.00 totals, create a fictional $600 invoice, record $200, then record the final $400. Expected invoiced/paid/outstanding values are $600/$0/$600, $600/$200/$400, and $600/$600/$0. Add invoices for $250 and $0.29 and a $0.01 payment to verify $850.29/$600.01/$250.28. Reload the page and verify persisted values. Reload summary should update totals without reloading invoices.
+Run `npm run test:frontend` for nine money/payment/summary validation groups or `npm test` for the complete suite. For the final manual dashboard walkthrough, use the independently calculated stage table in [Final Fictional Demonstration and Manual Tests](#final-fictional-demonstration-and-manual-tests). Reload summary refreshes totals independently of the invoice list.
 
 Actual headless Chrome tests used bundled Playwright with the real Express app and a separate temporary SQLite database. All 12 dashboard browser check groups passed: initial loading/error placeholders, empty zero totals, stale state during delayed post-create refresh, $200 partial and $400 final payments, multiple invoices/small cents, independent summary reload and invoice-list reload, page reload persistence, API/network/JSON failures and malformed/unsafe totals, confirmed writes with summary refresh failure, maximum-safe exact formatting, and desktop/375px layouts. Normal requests reached the real API; controlled failures and boundary payloads were intercepted only for the relevant scenarios. SQLite records were checked independently. Desktop/mobile screenshots were visually inspected; test data and screenshots were removed. Browser testing was a one-off inline Node/Playwright command, not part of npm test. Other engines, physical mobile devices, assistive technologies, and multi-tab synchronization were not tested. Existing no-timeout and payment-idempotency limitations remain.
 
