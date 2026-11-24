@@ -16,6 +16,18 @@
     </div>
   </header>
   <main class="container">
+    <section class="panel" aria-labelledby="summary-heading" id="summary-section" aria-busy="true" data-state="loading">
+      <div class="section-heading">
+        <h2 id="summary-heading">Financial Summary</h2>
+        <button id="reload-summary" type="button">Reload summary</button>
+      </div>
+      <p id="summary-message" class="message" role="status" aria-live="polite" aria-atomic="true">Loading financial summary…</p>
+      <dl class="summary-values" aria-describedby="summary-message">
+        <div><dt>Total invoiced</dt><dd id="summary-invoiced">—</dd></div>
+        <div><dt>Total paid</dt><dd id="summary-paid">—</dd></div>
+        <div><dt>Total outstanding</dt><dd id="summary-outstanding">—</dd></div>
+      </dl>
+    </section>
     <section class="panel" aria-labelledby="create-heading">
       <h2 id="create-heading">Create an invoice</h2>
       <form id="invoice-form">

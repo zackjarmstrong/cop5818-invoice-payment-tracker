@@ -57,6 +57,11 @@ select { text-overflow: ellipsis; }
 fieldset { padding: 0; margin: 0; border: 0; min-width: 0; }
 fieldset:disabled { opacity: 0.65; }
 #save-payment { margin-top: 1rem; }
+.summary-values { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 1rem; margin-bottom: 0; }
+.summary-values div { background: #eef3f8; border: 1px solid var(--border); border-radius: 0.3rem; padding: 1rem; }
+.summary-values dt { color: #4a5868; }
+.summary-values dd { margin: 0.4rem 0 0; font-size: clamp(1.1rem, 2.2vw, 1.7rem); font-weight: bold; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
+#summary-section[data-state="stale"] .summary-values div { background: #fff4df; border-color: #a56c00; }
 
 @media (max-width: 650px) {
   .form-grid { grid-template-columns: 1fr; }
@@ -66,4 +71,5 @@ fieldset:disabled { opacity: 0.65; }
   .selection-controls { grid-template-columns: 1fr; }
   .invoice-details { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   #save-payment { width: 100%; }
+  .summary-values { grid-template-columns: 1fr; }
 }

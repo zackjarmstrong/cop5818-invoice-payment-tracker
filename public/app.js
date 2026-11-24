@@ -31,6 +31,22 @@ function paymentDollarsToCents(value, balanceCents) {
   return cents;
 }
 
+function validateSummary(summary) {
+  if (!summary || typeof summary !== 'object' || Array.isArray(summary)) {
+    throw new Error('The server returned an invalid financial summary.');
+  }
+  for (const field of ['total_invoiced_cents', 'total_paid_cents', 'total_outstanding_cents']) {
+    if (!Number.isSafeInteger(summary[field]) || summary[field] < 0) {
+      throw new Error('Summary totals must be nonnegative safe integer cents.');
+    }
+  }
+  // Check the server response; never derive displayed totals from browser invoices.
+  if (BigInt(summary.total_outstanding_cents) !== BigInt(summary.total_invoiced_cents) - BigInt(summary.total_paid_cents)) {
+    throw new Error('The server returned inconsistent financial summary totals.');
+  }
+  return summary;
+}
+
 function initializePage() {
   const form = document.getElementById('invoice-form');
   const customerInput = document.getElementById('customer-name');
@@ -58,7 +74,14 @@ function initializePage() {
   const history = document.getElementById('payment-history');
   const historyContainer = document.getElementById('payment-history-container');
   const noPayments = document.getElementById('no-payments');
+  const summarySection = document.getElementById('summary-section');
+  const summaryMessage = document.getElementById('summary-message');
+  const summaryButton = document.getElementById('reload-summary');
+  const summaryInvoiced = document.getElementById('summary-invoiced');
+  const summaryPaid = document.getElementById('summary-paid');
+  const summaryOutstanding = document.getElementById('summary-outstanding');
   let busy = false;
+  let hasSummary = false;
   let selectedInvoice = null;
   let paymentNeedsReview = false;
 
@@ -71,6 +94,7 @@ function initializePage() {
     busy = value;
     for (const control of form.querySelectorAll('input, button')) control.disabled = value;
     reloadButton.disabled = value;
+    summaryButton.disabled = value;
     form.setAttribute('aria-busy', String(value));
     paymentForm.setAttribute('aria-busy', String(value));
     updatePaymentControls();
@@ -96,6 +120,41 @@ function initializePage() {
       throw error;
     }
     return data;
+  }
+
+  function markSummaryOutdated() {
+    summarySection.dataset.state = hasSummary ? 'stale' : 'unavailable';
+    showMessage(summaryMessage, hasSummary
+      ? 'Previously displayed totals may be outdated. Use Reload summary to refresh.'
+      : 'Summary totals are unavailable. Use Reload summary to load them.', 'error');
+  }
+
+  async function loadSummary() {
+    summarySection.setAttribute('aria-busy', 'true');
+    summarySection.dataset.state = hasSummary ? 'stale' : 'loading';
+    showMessage(summaryMessage, hasSummary
+      ? 'Refreshing financial summary… Previously displayed totals may be outdated.'
+      : 'Loading financial summary…');
+    try {
+      const summary = validateSummary(await requestJson('/api/summary'));
+      // Validate and format every value before replacing any displayed total.
+      const values = [summary.total_invoiced_cents, summary.total_paid_cents, summary.total_outstanding_cents].map(formatCents);
+      summaryInvoiced.textContent = values[0];
+      summaryPaid.textContent = values[1];
+      summaryOutstanding.textContent = values[2];
+      hasSummary = true;
+      summarySection.dataset.state = 'current';
+      showMessage(summaryMessage, summary.total_invoiced_cents === 0
+        ? 'No invoices yet. All summary totals are $0.00.' : 'Financial summary updated.', 'success');
+      return true;
+    } catch (error) {
+      summarySection.dataset.state = hasSummary ? 'stale' : 'unavailable';
+      showMessage(summaryMessage, `Could not load financial summary: ${error.message} ${hasSummary
+        ? 'Previously displayed totals may be outdated.' : 'No summary totals are available.'} Use Reload summary to retry.`, 'error');
+      return false;
+    } finally {
+      summarySection.setAttribute('aria-busy', 'false');
+    }
   }
 
   function renderInvoices(invoices) {
@@ -219,6 +278,7 @@ function initializePage() {
         const loaded = await loadSelectedInvoice();
         if (needsReview && loaded) showMessage(paymentMessage, 'History refreshed. Review saved payments before deciding whether to submit again.');
       }
+      await loadSummary();
     }
     finally { setBusy(false); }
   }
@@ -248,12 +308,15 @@ function initializePage() {
       await requestJson('/api/invoices', {
         method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(invoice)
       });
+      markSummaryOutdated();
       form.reset();
       showMessage(formMessage, `Invoice ${invoice.invoice_number} saved.`, 'success');
       const refreshed = await loadInvoices();
       if (invoiceSelect.value) await loadSelectedInvoice();
-      if (!refreshed) showMessage(formMessage, 'Invoice saved, but the list could not refresh. Use Reload invoices.', 'success');
+      const summaryLoaded = await loadSummary();
+      if (!refreshed || !summaryLoaded) showMessage(formMessage, 'Invoice saved, but some information could not refresh. Use Reload invoices or Reload summary.', 'success');
     } catch (error) {
+      if (!error.status || error.status >= 500) markSummaryOutdated();
       showMessage(formMessage, `Save was not confirmed: ${error.message} Reload invoices before retrying if the connection failed.`, 'error');
     } finally {
       setBusy(false);
@@ -301,20 +364,30 @@ function initializePage() {
       await requestJson(`/api/invoices/${id}/payments`, {
         method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payment)
       });
+      markSummaryOutdated();
       paymentForm.reset();
       const detailsLoaded = await loadSelectedInvoice();
       const listLoaded = await loadInvoices();
+      const summaryLoaded = await loadSummary();
       const text = `Simulated payment of ${formatCents(payment.amount_cents)} recorded.`;
-      showMessage(paymentMessage, detailsLoaded && listLoaded ? text
-        : `${text} Some information could not refresh. Reload invoice details and the invoice list.`, 'success');
+      showMessage(paymentMessage, detailsLoaded && listLoaded && summaryLoaded ? text
+        : `${text} Some information could not refresh. Reload invoice details, the invoice list, or the summary.`, 'success');
     } catch (error) {
       // A lost response or server failure does not establish that no write occurred.
       paymentNeedsReview = !error.status || error.status >= 500;
+      if (paymentNeedsReview) markSummaryOutdated();
       selectedInvoice = null;
       showMessage(paymentMessage, paymentNeedsReview
         ? `Payment was not confirmed: ${error.message} It may have been recorded. Reload invoice details and review history before deciding whether to submit again.`
         : `Payment rejected: ${error.message} Reload invoice details before trying again.`, 'error');
     } finally { setBusy(false); }
+  });
+
+  summaryButton.addEventListener('click', async () => {
+    if (busy) return;
+    setBusy(true);
+    try { await loadSummary(); }
+    finally { setBusy(false); }
   });
 
   reloadButton.addEventListener('click', reloadInvoices);
@@ -323,4 +396,4 @@ function initializePage() {
 
 if (typeof document !== 'undefined') initializePage();
 // Allow exact money functions to be tested with Node without loading a DOM.
-if (typeof module !== 'undefined' && module.exports) module.exports = { dollarsToCents, formatCents, paymentDollarsToCents };
+if (typeof module !== 'undefined' && module.exports) module.exports = { dollarsToCents, formatCents, paymentDollarsToCents, validateSummary };
