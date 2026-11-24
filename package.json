@@ -6,9 +6,10 @@
   "main": "server.js",
   "scripts": {
     "start": "node server.js",
-    "test": "node test-db.js && node test-api.js",
+    "test": "node test-db.js && node test-api.js && node test-frontend.js",
     "test:db": "node test-db.js",
-    "test:api": "node test-api.js"
+    "test:api": "node test-api.js",
+    "test:frontend": "node test-frontend.js"
   },
   "repository": {
     "type": "git",

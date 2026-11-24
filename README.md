@@ -41,7 +41,7 @@ Testing will check financial calculations, invalid inputs, the complete browser-
 
 ## Scope and Current Status
 
-The project serves a static homepage, initializes SQLite, and provides invoice creation/retrieval, simulated payment recording, calculated invoice balances/statuses with dated payment history, and financial summary totals. Frontend forms and dashboard components and real payment processing are not implemented yet.
+The project provides a browser invoice creation form and invoice list, backed by SQLite and the existing invoice, simulated payment, balance, and summary APIs. Payment entry/history screens, a summary dashboard, and real payment processing are not implemented yet.
 
 The project will run locally and will not process real payments. Bank connections, user authentication, multiple currencies, and public deployment are outside the planned scope.
 
@@ -56,9 +56,34 @@ npm install
 npm start
 ```
 
-Open http://localhost:3000 to view the Invoice Payment Tracker heading. Stop the server with Ctrl+C in the terminal where it is running.
+Open http://127.0.0.1:3000 to create invoices and view the saved invoice list. Stop the server with Ctrl+C in the terminal where it is running.
 
 If PowerShell blocks `npm.ps1`, use `npm.cmd install` and `npm.cmd start` instead.
+
+## Browser Invoice Creation and Listing
+
+The page loads saved invoices with GET `/api/invoices`. Its labeled form accepts customer name, invoice number, invoice date, due date, and a U.S. dollar amount. Saving submits POST `/api/invoices` as JSON, then fetches the list again without navigating or reloading the page. The table displays customer, invoice number, invoice date, due date, original amount, total paid, remaining balance, and status returned by the API. It does not recalculate balances or use localStorage/sessionStorage.
+
+Dollar input must contain digits and optionally one or two decimal places, such as `600`, `600.0`, or `600.00`. Surrounding whitespace and leading zeros are accepted. Commas, dollar signs, exponent notation, signs, a missing whole-dollar part (`.29`), a trailing decimal point (`1.`), and fractional cents are rejected. The range is $0.01 through $999,999,999.99.
+
+`public/app.js` splits dollar text at the decimal point, pads fractional digits to two places, and combines dollars and cents using BigInt. `0.29` becomes exactly `29` cents; `600.00` becomes `60000`. After the range check, the integer is converted to a JSON number. There is no multiplication of floating-point dollar values. Display formatting uses integer division/remainder and digit grouping to preserve exact cents.
+
+The interface includes loading and empty-list messages, save confirmation, server errors, and Reload invoices. HTML required fields and client money checks provide immediate validation; the server remains authoritative for dates/order and all other rules. Inputs and buttons are disabled during loading/saving. Rejected saves retain inputs. A confirmed save clears the form; if the following list refresh fails, the message explicitly says the invoice was saved. Failed reloads preserve previous rows and label them potentially out of date. After an uncertain network failure, reload before retrying a save.
+
+Invoice text uses `textContent`. Feedback uses live status regions, fields have labels, and the table has column headers and a keyboard-focusable scrolling region. On narrow screens the form becomes one column and the table scrolls inside its panel. There is no payment form, history screen, or summary dashboard in this increment.
+
+Frontend references inspected under `C:\Users\zackj\Documents\SCHOOL\COP5818\COP5818 LECTURE MATERIAL`:
+
+- `WEEK 4\cop-5818-week-4-guide.html`: form submission, `preventDefault`, validation, and DOM examples.
+- `WEEK 5\COP5818_Week5_Expense_Tracker_App.zip`: `Week5_Expense_Tracker/public/index.html`, `styles.css`, and `script.js`.
+- `WEEK 6\COP5818_Week6_Expense_Tracker_App.zip`: `Week6_Expense_Tracker/public/index.html`, `styles.css`, and `script.js`.
+- `WEEK 7\COP5818_Week7_Expense_Tracker_Project.zip`: `Week7_Expense_Tracker/public/index.html`, `styles.css`, and `script.js`.
+
+The implementation follows their semantic fields, responsive panels, event listeners, safe rendering, fetch/errors, busy state, and save feedback. Exact text-to-cent conversion replaces floating-point dollar parsing.
+
+Run `npm run test:frontend` for four money-test groups, or `npm test` for all suites. To check manually, start the server, save a fictional $600.00 invoice, and verify $600.00 original, $0.00 paid, $600.00 remaining, and unpaid status. Try duplicate numbers, reversed dates, malformed amounts, and amounts above the limit; errors should appear and inputs remain. Reload invoices to read saved records again.
+
+Actual headless Chrome was tested using bundled Playwright and a separate temporary SQLite file; no browser-testing dependency was added. Checks covered initial GET/loading/empty states, form-to-API-to-SQLite creation, all table columns, required fields, invalid money without POST, duplicate/date server errors, exact $0.29 and maximum values, text-only markup rendering, refresh/network failures and recovery, persisted rows on reload, and desktop/375px layouts. Desktop/mobile screenshots were visually inspected. Other browser engines, physical mobile devices, and assistive technologies were not tested.
 
 ## SQLite Database Foundation
 
@@ -108,7 +133,7 @@ POST `/api/invoices` requires `Content-Type: application/json` and all five fiel
 }
 ```
 
-`amount_cents` is a JSON number containing an integer from `1` through `99999999999` U.S. cents, inclusive: `60000` represents $600.00, `29` represents $0.29, and `1` represents $0.01. The maximum is `99,999,999,999` cents ($999,999,999.99). One cent above the maximum (`100000000000`) is rejected with HTTP `400` without creating a record. Dollar values, numeric strings, fractional cents, and unsafe integers are not accepted. This follows the approved P1 proposal: the future browser form converts two-decimal dollar text to integer cents before sending JSON. There is no dollar-to-cent multiplication or rounding in this API; the frontend conversion is outside this milestone. API and database amounts remain integer cents.
+`amount_cents` is a JSON number containing an integer from `1` through `99999999999` U.S. cents, inclusive: `60000` represents $600.00, `29` represents $0.29, and `1` represents $0.01. The maximum is `99,999,999,999` cents ($999,999,999.99). One cent above the maximum (`100000000000`) is rejected with HTTP `400` without creating a record. Dollar values, numeric strings, fractional cents, and unsafe integers are not accepted. This follows the approved P1 proposal: the browser form converts dollar text to integer cents before sending JSON. There is no dollar-to-cent multiplication or rounding in this API. API and database amounts remain integer cents.
 
 The creation response and list entries include calculated fields. For the first invoice before any payments:
 
@@ -139,7 +164,7 @@ Errors use a JSON object such as `{"error":"Invoice number already exists."}`:
 | 415 | POST does not use `application/json` |
 | 500 | Unexpected server/database error; internal details are not returned |
 
-No invoice editing/deletion, real payment processing, or invoice/payment forms are included. Direct SQL still bypasses the API's calendar and request-type checks. JavaScript JSON parsing happens before validation; clients must send integer-cent JSON values rather than fractional dollar values or numeric literals that already lost precision in their client.
+No invoice editing/deletion, real payment processing, or payment form is included. Direct SQL still bypasses the API's calendar and request-type checks. JavaScript JSON parsing happens before validation; clients must send integer-cent JSON values rather than fractional dollar values or numeric literals that already lost precision in their client.
 
 ## Simulated Payments and Invoice Balances
 
@@ -243,12 +268,13 @@ For this increment, `server.js` and `public/script.js` were inspected in both th
 npm test
 npm run test:db
 npm run test:api
+npm run test:frontend
 ```
 
-`npm test` runs both suites; the other commands run one suite. Use `npm.cmd` if PowerShell blocks `npm.ps1`. API tests use Node's built-in assert/fetch tools, a loopback server on a temporary port, and a separate temporary SQLite file selected through `DB_FILE`. They verify invoice behavior and SQLite rows, rejected requests without mutation, duplicate numbers, date/type/amount validation, exact cent boundaries, parameterized SQL, unpaid/partial/paid transitions, accumulated payments, one-cent overpayments, dated history, competing requests, and persistence by reopening the file and API in a separate Node process. Summary tests verify the independent expectations above, unchanged totals after rejected payments, a fresh process reopening the database, exact safe-integer boundaries, inconsistent data, and SQLite overflow in either table. Deliberately unsafe direct-SQL fixtures reach aggregate boundaries without creating enormous numbers of invoices; these fixtures bypass the invoice API limit only inside the temporary test database. Both suites close and remove their temporary databases. No test records are added to the application database.
+`npm test` runs the database, API, and frontend money suites; the other commands run one suite. Use `npm.cmd` if PowerShell blocks `npm.ps1`. API tests use Node's built-in assert/fetch tools, a loopback server on a temporary port, and a separate temporary SQLite file selected through `DB_FILE`. They verify invoice behavior and SQLite rows, rejected requests without mutation, duplicate numbers, date/type/amount validation, exact cent boundaries, parameterized SQL, unpaid/partial/paid transitions, accumulated payments, one-cent overpayments, dated history, competing requests, and persistence by reopening the file and API in a separate Node process. Summary tests verify the independent expectations above, unchanged totals after rejected payments, a fresh process reopening the database, exact safe-integer boundaries, inconsistent data, and SQLite overflow in either table. Deliberately unsafe direct-SQL fixtures reach aggregate boundaries without creating enormous numbers of invoices; these fixtures bypass the invoice API limit only inside the temporary test database. Both suites close and remove their temporary databases. No test records are added to the application database.
 
 ## Planning Sources and Assistance
 
 The project plan follows the COP5818 P1 Project Proposal instructions and the course Expense Tracker materials. ChatGPT assisted with organizing the initial project scope and drafting this README. Any use of AI for submitted work must follow the course syllabus policy.
 
-Codex also assisted with the Express foundation, SQLite foundation, invoice/payment APIs, calculated invoice balances, and financial summary API, including validation, schema constraints, database setup, documentation, and automated verification.
+Codex also assisted with the Express foundation, SQLite foundation, invoice/payment APIs, calculated invoice balances, financial summary API, and browser invoice creation/listing, including validation, schema constraints, database setup, documentation, and automated verification.

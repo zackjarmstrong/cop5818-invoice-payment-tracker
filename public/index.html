@@ -5,8 +5,76 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>Invoice Payment Tracker</title>
   <link rel="stylesheet" href="style.css">
+  <script src="app.js" defer></script>
 </head>
 <body>
-  <h1>Invoice Payment Tracker</h1>
+  <header class="site-header">
+    <div class="container">
+      <p class="course-label">COP5818 · Local academic application</p>
+      <h1>Invoice Payment Tracker</h1>
+      <p>Create invoices and review their saved balances. Use fictional data only.</p>
+    </div>
+  </header>
+  <main class="container">
+    <section class="panel" aria-labelledby="create-heading">
+      <h2 id="create-heading">Create an invoice</h2>
+      <form id="invoice-form">
+        <div class="form-grid">
+          <div class="form-field">
+            <label for="customer-name">Customer name</label>
+            <input id="customer-name" name="customer_name" type="text" required>
+          </div>
+          <div class="form-field">
+            <label for="invoice-number">Invoice number</label>
+            <input id="invoice-number" name="invoice_number" type="text" required>
+          </div>
+          <div class="form-field">
+            <label for="invoice-date">Invoice date</label>
+            <input id="invoice-date" name="invoice_date" type="date" required>
+          </div>
+          <div class="form-field">
+            <label for="due-date">Due date</label>
+            <input id="due-date" name="due_date" type="date" required>
+          </div>
+          <div class="form-field">
+            <label for="invoice-amount">Invoice amount (USD)</label>
+            <input id="invoice-amount" name="amount" type="text" inputmode="decimal"
+              maxlength="32" placeholder="600.00" aria-describedby="amount-help" required>
+            <p id="amount-help" class="help">$0.01–$999,999,999.99. Use digits and up to two decimal places; no commas or dollar sign.</p>
+          </div>
+        </div>
+        <button id="save-invoice" type="submit">Save invoice</button>
+        <p id="form-message" class="message" role="status" aria-live="polite" aria-atomic="true"></p>
+      </form>
+    </section>
+
+    <section class="panel" aria-labelledby="invoices-heading" id="invoices-section" aria-busy="true">
+      <div class="section-heading">
+        <h2 id="invoices-heading">Invoices</h2>
+        <button id="reload-invoices" type="button">Reload invoices</button>
+      </div>
+      <p id="list-message" class="message" role="status" aria-live="polite" aria-atomic="true">Loading invoices…</p>
+      <p id="empty-state" hidden>No invoices yet. Create your first invoice above.</p>
+      <div id="invoice-table-container" class="table-scroll" role="region" aria-label="Invoice table" tabindex="0" hidden>
+        <table>
+          <caption class="visually-hidden">Saved invoices and their calculated balances in U.S. dollars</caption>
+          <thead>
+            <tr>
+              <th scope="col">Customer</th>
+              <th scope="col">Invoice number</th>
+              <th scope="col">Invoice date</th>
+              <th scope="col">Due date</th>
+              <th scope="col" class="money">Original amount</th>
+              <th scope="col" class="money">Total paid</th>
+              <th scope="col" class="money">Remaining balance</th>
+              <th scope="col">Status</th>
+            </tr>
+          </thead>
+          <tbody id="invoice-list"></tbody>
+        </table>
+      </div>
+    </section>
+    <noscript><p>Enable JavaScript to create invoices and load saved records.</p></noscript>
+  </main>
 </body>
 </html>
