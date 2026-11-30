@@ -1,0 +1,146 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Invoice Payment Tracker</title>
+  <link rel="stylesheet" href="style.css">
+  <script src="app.js" defer></script>
+</head>
+<body>
+  <header class="site-header">
+    <div class="container">
+      <p class="course-label">COP5818 · Local academic application</p>
+      <h1>Invoice Payment Tracker</h1>
+      <p>Create invoices and review their saved balances. Use fictional data only.</p>
+    </div>
+  </header>
+  <main class="container">
+    <section class="panel" aria-labelledby="summary-heading" id="summary-section" aria-busy="true" data-state="loading">
+      <div class="section-heading">
+        <h2 id="summary-heading">Financial Summary</h2>
+        <button id="reload-summary" type="button">Reload summary</button>
+      </div>
+      <p id="summary-message" class="message" role="status" aria-live="polite" aria-atomic="true">Loading financial summary…</p>
+      <dl class="summary-values" aria-describedby="summary-message">
+        <div><dt>Total invoiced</dt><dd id="summary-invoiced">—</dd></div>
+        <div><dt>Total paid</dt><dd id="summary-paid">—</dd></div>
+        <div><dt>Total outstanding</dt><dd id="summary-outstanding">—</dd></div>
+      </dl>
+    </section>
+    <section class="panel" aria-labelledby="create-heading">
+      <h2 id="create-heading">Create an invoice</h2>
+      <form id="invoice-form">
+        <div class="form-grid">
+          <div class="form-field">
+            <label for="customer-name">Customer name</label>
+            <input id="customer-name" name="customer_name" type="text" required>
+          </div>
+          <div class="form-field">
+            <label for="invoice-number">Invoice number</label>
+            <input id="invoice-number" name="invoice_number" type="text" required>
+          </div>
+          <div class="form-field">
+            <label for="invoice-date">Invoice date</label>
+            <input id="invoice-date" name="invoice_date" type="date" required>
+          </div>
+          <div class="form-field">
+            <label for="due-date">Due date</label>
+            <input id="due-date" name="due_date" type="date" required>
+          </div>
+          <div class="form-field">
+            <label for="invoice-amount">Invoice amount (USD)</label>
+            <input id="invoice-amount" name="amount" type="text" inputmode="decimal"
+              maxlength="32" placeholder="600.00" aria-describedby="amount-help" required>
+            <p id="amount-help" class="help">$0.01–$999,999,999.99. Use digits and up to two decimal places; no commas or dollar sign.</p>
+          </div>
+        </div>
+        <button id="save-invoice" type="submit">Save invoice</button>
+        <p id="form-message" class="message" role="status" aria-live="polite" aria-atomic="true"></p>
+      </form>
+    </section>
+
+    <section class="panel" aria-labelledby="invoices-heading" id="invoices-section" aria-busy="true">
+      <div class="section-heading">
+        <h2 id="invoices-heading">Invoices</h2>
+        <button id="reload-invoices" type="button">Reload invoices</button>
+      </div>
+      <p id="list-message" class="message" role="status" aria-live="polite" aria-atomic="true">Loading invoices…</p>
+      <p id="empty-state" hidden>No invoices yet. Create your first invoice above.</p>
+      <div id="invoice-table-container" class="table-scroll" role="region" aria-label="Invoice table" tabindex="0" hidden>
+        <table>
+          <caption class="visually-hidden">Saved invoices and their calculated balances in U.S. dollars</caption>
+          <thead>
+            <tr>
+              <th scope="col">Customer</th>
+              <th scope="col">Invoice number</th>
+              <th scope="col">Invoice date</th>
+              <th scope="col">Due date</th>
+              <th scope="col" class="money">Original amount</th>
+              <th scope="col" class="money">Total paid</th>
+              <th scope="col" class="money">Remaining balance</th>
+              <th scope="col">Status</th>
+            </tr>
+          </thead>
+          <tbody id="invoice-list"></tbody>
+        </table>
+      </div>
+    </section>
+    <section class="panel" aria-labelledby="payment-heading" id="payment-section">
+      <h2 id="payment-heading">Simulated payments and history</h2>
+      <p>Record fictional payments against a saved invoice. No money is transferred.</p>
+      <div class="selection-controls">
+        <div>
+          <label for="payment-invoice">Select an invoice</label>
+          <select id="payment-invoice" disabled>
+            <option value="">Loading invoices…</option>
+          </select>
+        </div>
+        <button id="reload-invoice-details" type="button" disabled>Reload invoice details</button>
+      </div>
+      <p id="details-message" class="message" role="status" aria-live="polite" aria-atomic="true">Choose an invoice to view its balance and payment history.</p>
+      <div id="selected-invoice-details" hidden>
+        <h3 id="selected-invoice-label"></h3>
+        <dl class="invoice-details">
+          <div><dt>Original amount</dt><dd id="selected-original"></dd></div>
+          <div><dt>Total paid</dt><dd id="selected-paid"></dd></div>
+          <div><dt>Remaining balance</dt><dd id="selected-balance"></dd></div>
+          <div><dt>Status</dt><dd id="selected-status"></dd></div>
+        </dl>
+        <h3>Payment history</h3>
+        <p id="no-payments" hidden>No payments recorded for this invoice.</p>
+        <div id="payment-history-container" class="table-scroll" role="region" aria-label="Payment history" tabindex="0" hidden>
+          <table>
+            <caption class="visually-hidden">Saved payment dates and amounts for the selected invoice</caption>
+            <thead><tr><th scope="col">Payment date</th><th scope="col" class="money">Amount (USD)</th></tr></thead>
+            <tbody id="payment-history"></tbody>
+          </table>
+        </div>
+      </div>
+      <h3>Record a simulated payment</h3>
+      <p id="payment-state">Choose an invoice before entering a payment.</p>
+      <form id="payment-form">
+        <fieldset id="payment-fields" disabled>
+          <legend class="visually-hidden">Payment details</legend>
+          <div class="form-grid">
+            <div class="form-field">
+              <label for="payment-date">Payment date</label>
+              <input id="payment-date" name="payment_date" type="date" required aria-describedby="payment-date-help">
+              <p id="payment-date-help" class="help">On or after the invoice date. Payments after the due date are allowed.</p>
+            </div>
+            <div class="form-field">
+              <label for="payment-amount">Payment amount (USD)</label>
+              <input id="payment-amount" name="payment_amount" type="text" inputmode="decimal" maxlength="32"
+                placeholder="200.00" required aria-describedby="payment-amount-help">
+              <p id="payment-amount-help" class="help">At least $0.01, up to the remaining balance. Use digits and up to two decimal places.</p>
+            </div>
+          </div>
+          <button id="save-payment" type="submit">Record simulated payment</button>
+        </fieldset>
+        <p id="payment-message" class="message" role="status" aria-live="polite" aria-atomic="true"></p>
+      </form>
+    </section>
+    <noscript><p>Enable JavaScript to create invoices, record simulated payments, and load saved records.</p></noscript>
+  </main>
+</body>
+</html>
